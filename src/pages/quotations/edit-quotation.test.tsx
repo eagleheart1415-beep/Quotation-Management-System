@@ -413,3 +413,77 @@ describe('the wording when editing', () => {
     expect(await screen.findByText(/changes saved/i)).toBeInTheDocument();
   });
 });
+
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The way out of the editor (W-4 G).
+ *
+ * Back exists so that opening the wrong quotation, or thinking better of a
+ * correction, does not force a choice between the browser's own Back button and
+ * a save nobody wanted. Its whole contract is that it writes NOTHING — so the
+ * assertion that matters is not where it goes but that `saveQuotation` is never
+ * reached on the way.
+ */
+describe('leaving the editor', () => {
+  function renderEditWithPreview() {
+    return renderWithProviders(
+      <Routes>
+        <Route path="/quotations/:draftId/edit" element={<EditQuotationPage />} />
+        <Route path="/quotations/:draftId/preview" element={<p>TEST_ONLY preview reached</p>} />
+      </Routes>,
+      { user: TEST_ONLY_USER, route: '/quotations/draft-1/edit' },
+    );
+  }
+
+  it('offers Back alongside Save changes', async () => {
+    stubLoad();
+    renderEdit();
+    await screen.findByLabelText(/quotation for/i);
+
+    expect(screen.getByRole('button', { name: /^back$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
+  });
+
+  it('returns to the quotation', async () => {
+    const user = userEvent.setup();
+    stubLoad();
+    renderEditWithPreview();
+    await screen.findByLabelText(/quotation for/i);
+
+    await user.click(screen.getByRole('button', { name: /^back$/i }));
+
+    expect(await screen.findByText(/TEST_ONLY preview reached/i)).toBeInTheDocument();
+  });
+
+  it('saves NOTHING on the way out, even after the form was edited', async () => {
+    const save = vi.spyOn(quotationService, 'saveQuotation');
+    const user = userEvent.setup();
+    stubLoad();
+    renderEditWithPreview();
+
+    const quotationFor = await screen.findByLabelText(/quotation for/i);
+    await user.clear(quotationFor);
+    await user.type(quotationFor, 'TEST_ONLY an edit that must be abandoned');
+
+    await user.click(screen.getByRole('button', { name: /^back$/i }));
+    await screen.findByText(/TEST_ONLY preview reached/i);
+
+    // The point of the button. A Back that quietly persisted the edit — or
+    // reserved a number for it — would be worse than having no Back at all.
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('is NOT offered when creating, where there is no record to return to', async () => {
+    const { NewQuotationForm, FALLBACK_SETTINGS } = await import('@/pages/quotations/new');
+
+    renderWithProviders(<NewQuotationForm settings={FALLBACK_SETTINGS} />, {
+      user: TEST_ONLY_USER,
+      route: '/quotations/new',
+    });
+    await screen.findByLabelText(/quotation for/i);
+
+    expect(screen.getByRole('button', { name: /create quotation/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^back$/i })).not.toBeInTheDocument();
+  });
+});

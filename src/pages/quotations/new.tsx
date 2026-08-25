@@ -454,6 +454,29 @@ export function NewQuotationForm({
         }
         actions={
           <>
+            {existing === undefined ? null : (
+              /*
+                * Leaves the quotation exactly as it was found.
+                *
+                * It navigates and does nothing else — no save, no draft write,
+                * no number reserved. Someone who opened the wrong quotation, or
+                * who changed their mind halfway through a correction, needs a
+                * way out that cannot write; without one the only exits are the
+                * browser's own Back button or a save they did not want.
+                *
+                * Editing only. A new quotation has no record to return to, and
+                * putting Back beside "Create quotation" would invite discarding
+                * work that has never been saved anywhere.
+                */
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void navigate(`/quotations/${existing.draftId}/preview`);
+                }}
+              >
+                Back
+              </Button>
+            )}
             <Button variant="secondary" onClick={saveDraft} isLoading={busy === 'draft'}>
               {hasIssuedNumber ? 'Save' : 'Save draft'}
             </Button>
