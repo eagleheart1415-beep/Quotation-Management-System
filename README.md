@@ -363,3 +363,4 @@ PRD §34 is a hard requirement: production starts with zero quotations, zero
 clients, zero items, zero terms and zero authorized persons. Nothing in this
 repository seeds demo records. Test fixtures live under `__fixtures__/`, carry a
 `TEST_ONLY_` prefix, and a lint rule prevents application code importing them.
+
