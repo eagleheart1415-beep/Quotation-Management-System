@@ -1,16 +1,43 @@
-# SPA fallback.
+# No redirect rules. Deliberately.
 #
-# React Router owns the URL space. Without this, a reload on `/quotations/new`
-# — or any link a user pastes to a colleague — is a 404 from the host, because
-# no such file exists in `dist/`.
+# ---------------------------------------------------------------------------
+# WHY THE SPA FALLBACK IS NOT HERE ANY MORE
+# ---------------------------------------------------------------------------
+# This file used to carry `/*  /index.html  200`, the usual single-page-app
+# fallback. Cloudflare rejects that rule outright:
 #
-# Read by Cloudflare Pages and by Netlify. `netlify.toml` states the same rule
-# for Netlify; Vercel uses the `rewrites` block in `vercel.json`. All three say
-# the same thing, and this file is the one Cloudflare Pages has.
+#   Invalid _redirects configuration:
+#   Line 16: Infinite loop detected in this rule. This would cause a redirect
+#   to strip `.html` or `/index` and end up triggering this rule again.
+#   [code: 100324]
 #
-# Status 200, not 301: the browser must KEEP the requested path so the router
-# can read it. A redirect would send every deep link to `/`.
+# Cloudflare serves "pretty" URLs: it strips `/index` and `.html` from a path
+# and redirects to the cleaned one. So `/index.html` is normalised to `/` —
+# and `/` matches `/*`, which points back at `/index.html`, which is normalised
+# to `/` again. The rule feeds itself, and the deploy is refused before any of
+# it reaches production.
 #
-# A real file always wins over this rule, so it can never shadow an asset.
-
-/*    /index.html    200
+# ---------------------------------------------------------------------------
+# WHAT PROVIDES THE FALLBACK INSTEAD
+# ---------------------------------------------------------------------------
+# Every host this project targets already states the rule in its own config,
+# so the copy here was redundant on all three even before Cloudflare refused it:
+#
+#   Cloudflare Workers  wrangler.jsonc → assets.not_found_handling:
+#                       "single-page-application"
+#   Netlify             netlify.toml → [[redirects]] /* → /index.html 200
+#   Vercel              vercel.json → rewrites
+#
+# Each serves `index.html` with a 200 for a path that matches no asset, so the
+# browser KEEPS the requested path and React Router can read it. A real file
+# always wins, so a hashed asset is never shadowed.
+#
+# ---------------------------------------------------------------------------
+# DO NOT RE-ADD `/*  /index.html  200`
+# ---------------------------------------------------------------------------
+# It looks like the fix for a 404 on a reloaded deep link. It is not: the
+# fallback is already configured above, and re-adding the rule fails the
+# Cloudflare deploy rather than the page.
+#
+# The file itself is kept — rather than deleted — so this reasoning survives
+# next to the place somebody would naturally put that rule back.
