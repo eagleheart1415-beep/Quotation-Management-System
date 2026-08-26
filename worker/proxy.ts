@@ -49,6 +49,33 @@ export interface ProxyEnv {
 export const API_PATH = '/api/gas';
 
 /**
+ * Names which leg of the chain produced the response.
+ *
+ * ---------------------------------------------------------------------------
+ * WHY A HEADER AND NOT JUST THE ENVELOPE
+ * ---------------------------------------------------------------------------
+ * The client maps an error CODE to a fixed user-facing sentence, so a proxy
+ * failure and a browser-side failure can render identically. They did: this
+ * proxy answered an unreachable upstream with `NETWORK_ERROR`, whose message is
+ * the same "Could not reach the server" the client shows when its own fetch
+ * throws. Three different faults, one indistinguishable screen — and no way to
+ * tell whether the request even reached the Worker.
+ *
+ * The header is visible on the response itself, so ONE look at the network tab
+ * says where it broke:
+ *
+ *   (absent)          the Worker never ran — the browser is not calling
+ *                     /api/gas, or the deployed Worker has no such route
+ *   upstream-ok       Apps Script answered; any error is the backend's own
+ *   upstream-failed   the Worker could not reach Apps Script
+ *   upstream-timeout  Apps Script did not answer in time
+ *   upstream-empty    Apps Script answered with no body
+ *   config-missing    GAS_ENDPOINT is not set on the Worker
+ *   method-not-allowed
+ */
+export const PROXY_STAGE_HEADER = 'x-gas-proxy';
+
+/**
  * Apps Script executions are capped at six minutes; the client gives up at 60s.
  * This sits between the two so the Worker is never the thing that hangs.
  */
@@ -62,12 +89,20 @@ export const UPSTREAM_TIMEOUT_MS = 70_000;
  * the UI shows it to the user as a reference. A proxy-level failure that lost
  * it would be the one error nobody could trace.
  */
-function envelope(requestId: string, code: string, message: string, status = 200): Response {
+function envelope(
+  requestId: string,
+  code: string,
+  message: string,
+  stage: string,
+  status = 200,
+): Response {
   return new Response(JSON.stringify({ ok: false, requestId, error: { code, message } }), {
     status,
     headers: {
       'Content-Type': 'application/json;charset=utf-8',
       'Cache-Control': 'no-store',
+      // See PROXY_STAGE_HEADER.
+      [PROXY_STAGE_HEADER]: stage,
     },
   });
 }
@@ -96,7 +131,13 @@ export async function handleApiRequest(request: Request, env: ProxyEnv): Promise
   if (request.method !== 'POST') {
     // The backend speaks one verb. Answering anything else here keeps a stray
     // GET — a browser prefetch, someone pasting the URL — out of the upstream.
-    return envelope('unknown', 'VALIDATION_FAILED', 'This endpoint accepts POST only.', 405);
+    return envelope(
+      'unknown',
+      'VALIDATION_FAILED',
+      'This endpoint accepts POST only.',
+      'method-not-allowed',
+      405,
+    );
   }
 
   const raw = await request.text();
@@ -107,7 +148,8 @@ export async function handleApiRequest(request: Request, env: ProxyEnv): Promise
     return envelope(
       requestId,
       'CONFIG_MISSING',
-      'The application is not fully configured. Please contact an administrator.',
+      'GAS_ENDPOINT is not set on the Worker.',
+      'config-missing',
     );
   }
 
@@ -147,7 +189,8 @@ export async function handleApiRequest(request: Request, env: ProxyEnv): Promise
       return envelope(
         requestId,
         'BAD_RESPONSE',
-        'The server returned an empty response.',
+        `Apps Script answered ${String(upstream.status)} with an empty body.`,
+        'upstream-empty',
         upstream.status,
       );
     }
@@ -157,16 +200,29 @@ export async function handleApiRequest(request: Request, env: ProxyEnv): Promise
       headers: {
         'Content-Type': 'application/json;charset=utf-8',
         'Cache-Control': 'no-store',
+        [PROXY_STAGE_HEADER]: 'upstream-ok',
+        // The status BEFORE this proxy normalised it to 200, so a Google-side
+        // problem is still legible from the response alone.
+        'x-gas-upstream-status': String(upstream.status),
       },
     });
   } catch (cause) {
     const aborted = cause instanceof Error && cause.name === 'AbortError';
+    /*
+     * The real reason, in the envelope MESSAGE.
+     *
+     * The client renders the code, not this text, so the screen is unchanged —
+     * but the network tab now carries what actually went wrong instead of a
+     * sentence indistinguishable from a browser-side failure.
+     */
+    const reason = cause instanceof Error ? cause.message : String(cause);
     return envelope(
       requestId,
       aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
       aborted
-        ? 'The request took too long. Please try again.'
-        : 'Could not reach the server. Check your connection and try again.',
+        ? `Apps Script did not answer within ${String(UPSTREAM_TIMEOUT_MS)}ms.`
+        : `The Worker could not reach Apps Script: ${reason}`,
+      aborted ? 'upstream-timeout' : 'upstream-failed',
     );
   } finally {
     clearTimeout(timeout);

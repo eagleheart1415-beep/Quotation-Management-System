@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { API_PATH, handleApiRequest, type ProxyEnv } from './proxy';
+import { API_PATH, PROXY_STAGE_HEADER, handleApiRequest, type ProxyEnv } from './proxy';
 
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbTESTONLYdeployment/exec';
 
@@ -216,5 +216,63 @@ describe('the route constant', () => {
      * Peers: src/config/env.test.ts, scripts/verify-build.test.ts.
      */
     expect(API_PATH).toBe('/api/gas');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+
+describe('every response says which leg produced it', () => {
+  it('marks a successful upstream, and preserves its pre-normalised status', async () => {
+    stubUpstream(() => ok({ status: 'ok' }));
+
+    const response = await handleApiRequest(post(), env());
+
+    expect(response.headers.get(PROXY_STAGE_HEADER)).toBe('upstream-ok');
+    expect(response.headers.get('x-gas-upstream-status')).toBe('200');
+  });
+
+  it('marks an unreachable upstream, and carries the REAL reason', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('TEST_ONLY dns failure'))),
+    );
+
+    const response = await handleApiRequest(post(), env());
+    const body = (await response.json()) as { error: { code: string; message: string } };
+
+    expect(response.headers.get(PROXY_STAGE_HEADER)).toBe('upstream-failed');
+    /*
+     * The code stays NETWORK_ERROR so the UI is unchanged, but the message is
+     * no longer the same sentence the client shows for its OWN fetch failing.
+     * That collision made a proxy fault and a browser fault look identical.
+     */
+    expect(body.error.code).toBe('NETWORK_ERROR');
+    expect(body.error.message).toContain('TEST_ONLY dns failure');
+    expect(body.error.message).not.toBe('Could not reach the server. Check your connection and try again.');
+  });
+
+  it('marks a missing GAS_ENDPOINT distinctly from a network fault', async () => {
+    stubUpstream(() => ok({}));
+
+    const response = await handleApiRequest(post(), env({ GAS_ENDPOINT: '' }));
+
+    expect(response.headers.get(PROXY_STAGE_HEADER)).toBe('config-missing');
+  });
+
+  it('marks an empty upstream body', async () => {
+    stubUpstream(() => new Response('', { status: 500 }));
+
+    const response = await handleApiRequest(post(), env());
+
+    expect(response.headers.get(PROXY_STAGE_HEADER)).toBe('upstream-empty');
+  });
+
+  it('marks a refused method', async () => {
+    const response = await handleApiRequest(
+      new Request(`https://example.invalid${API_PATH}`, { method: 'GET' }),
+      env(),
+    );
+
+    expect(response.headers.get(PROXY_STAGE_HEADER)).toBe('method-not-allowed');
   });
 });
