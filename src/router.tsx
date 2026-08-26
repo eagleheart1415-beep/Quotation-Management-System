@@ -9,11 +9,14 @@ import LoginPage from '@/pages/login';
 import DashboardPage from '@/pages/dashboard';
 import QuotationsPage from '@/pages/quotations';
 import NewQuotationPage from '@/pages/quotations/new';
+import QuotationPreviewPage from '@/pages/quotations/preview';
+import EditQuotationPage from '@/pages/quotations/edit';
 import CustomersPage from '@/pages/customers';
 import ItemsPage from '@/pages/items';
 import TermsPage from '@/pages/terms';
 import SignatoriesPage from '@/pages/signatories';
 import SettingsPage from '@/pages/settings';
+import UsersPage from '@/pages/users';
 
 function NotFoundPage() {
   return (
@@ -51,6 +54,10 @@ export const router = createBrowserRouter([
       { index: true, element: <DashboardPage /> },
       { path: 'quotations', element: <QuotationsPage /> },
       { path: 'quotations/new', element: <NewQuotationPage /> },
+      { path: 'quotations/:draftId/preview', element: <QuotationPreviewPage /> },
+      // Editing reuses `quotation.save`: the backend finds the record by draft
+      // id, keeps any number already issued and reserves no new one.
+      { path: 'quotations/:draftId/edit', element: <EditQuotationPage /> },
       { path: 'customers', element: <CustomersPage /> },
       { path: 'items', element: <ItemsPage /> },
       { path: 'terms', element: <TermsPage /> },
@@ -67,6 +74,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole role="Admin">
             <SettingsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'users',
+        element: (
+          <RequireRole role="Admin">
+            <UsersPage />
           </RequireRole>
         ),
       },

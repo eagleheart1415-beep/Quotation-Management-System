@@ -1,0 +1,43 @@
+# No redirect rules. Deliberately.
+#
+# ---------------------------------------------------------------------------
+# WHY THE SPA FALLBACK IS NOT HERE ANY MORE
+# ---------------------------------------------------------------------------
+# This file used to carry `/*  /index.html  200`, the usual single-page-app
+# fallback. Cloudflare rejects that rule outright:
+#
+#   Invalid _redirects configuration:
+#   Line 16: Infinite loop detected in this rule. This would cause a redirect
+#   to strip `.html` or `/index` and end up triggering this rule again.
+#   [code: 100324]
+#
+# Cloudflare serves "pretty" URLs: it strips `/index` and `.html` from a path
+# and redirects to the cleaned one. So `/index.html` is normalised to `/` —
+# and `/` matches `/*`, which points back at `/index.html`, which is normalised
+# to `/` again. The rule feeds itself, and the deploy is refused before any of
+# it reaches production.
+#
+# ---------------------------------------------------------------------------
+# WHAT PROVIDES THE FALLBACK INSTEAD
+# ---------------------------------------------------------------------------
+# Every host this project targets already states the rule in its own config,
+# so the copy here was redundant on all three even before Cloudflare refused it:
+#
+#   Cloudflare Workers  wrangler.jsonc → assets.not_found_handling:
+#                       "single-page-application"
+#   Netlify             netlify.toml → [[redirects]] /* → /index.html 200
+#   Vercel              vercel.json → rewrites
+#
+# Each serves `index.html` with a 200 for a path that matches no asset, so the
+# browser KEEPS the requested path and React Router can read it. A real file
+# always wins, so a hashed asset is never shadowed.
+#
+# ---------------------------------------------------------------------------
+# DO NOT RE-ADD `/*  /index.html  200`
+# ---------------------------------------------------------------------------
+# It looks like the fix for a 404 on a reloaded deep link. It is not: the
+# fallback is already configured above, and re-adding the rule fails the
+# Cloudflare deploy rather than the page.
+#
+# The file itself is kept — rather than deleted — so this reasoning survives
+# next to the place somebody would naturally put that rule back.

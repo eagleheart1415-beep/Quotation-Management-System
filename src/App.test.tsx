@@ -53,7 +53,9 @@ describe('application shell', () => {
     for (const item of NAV_ITEMS) {
       expect(within(nav).getByRole('link', { name: item.label })).toBeInTheDocument();
     }
-    expect(NAV_ITEMS).toHaveLength(8);
+    // Dashboard, New Quotation, Quotations, Customers, Items / Services,
+    // Terms & Conditions, Authorized Persons, Company Settings, Users.
+    expect(NAV_ITEMS).toHaveLength(9);
   });
 
   it('hides Admin-only destinations from a User', () => {
@@ -63,6 +65,7 @@ describe('application shell', () => {
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(within(nav).queryByRole('link', { name: 'Authorized Persons' })).not.toBeInTheDocument();
     expect(within(nav).queryByRole('link', { name: 'Company Settings' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'New Quotation' })).toBeInTheDocument();
   });
 
@@ -76,7 +79,7 @@ describe('application shell', () => {
   });
 });
 
-describe('placeholder pages', () => {
+describe('every route renders', () => {
   it.each([
     ['/quotations', <QuotationsPage key="q" />, 'Quotations'],
     ['/quotations/new', <NewQuotationPage key="n" />, 'New Quotation'],
@@ -90,20 +93,22 @@ describe('placeholder pages', () => {
     expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });
 
-  it('states honestly that a section is not implemented instead of showing sample data', () => {
-    renderInShell('/customers', <CustomersPage />);
-    expect(screen.getByText(/is not implemented yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/No sample or demo data is shown here by design/i)).toBeInTheDocument();
-  });
-
   it('does not reserve a quotation number when the New Quotation page opens', async () => {
-    // PRD §35: opening the application must not create a quotation.
-    const fetchSpy = vi.fn(() => Promise.reject(new TypeError('offline')));
+    // PRD §35: opening the application must not create a quotation. Reading a
+    // library to populate the form is not that; issuing a number is.
+    const fetchSpy = vi.fn((_url: string, _init?: { body?: string }) =>
+      Promise.reject(new TypeError('offline')),
+    );
     vi.stubGlobal('fetch', fetchSpy);
 
     renderInShell('/quotations/new', <NewQuotationPage />);
     await Promise.resolve();
 
-    expect(fetchSpy).not.toHaveBeenCalled();
+    const actions = fetchSpy.mock.calls.map(
+      (call) => (JSON.parse(call[1]?.body ?? '{}') as { action?: string }).action ?? '',
+    );
+
+    expect(actions).not.toContain('quotation.save');
+    expect(actions).not.toContain('quotation.reserveNumber');
   });
 });

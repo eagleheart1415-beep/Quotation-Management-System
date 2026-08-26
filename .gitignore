@@ -11,10 +11,17 @@ coverage/
 src/assets/generated/*
 !src/assets/generated/.gitkeep
 
-# environment — never commit anything but the example
+# environment — never commit anything but the examples
 .env
 .env.*
 !.env.example
+!.env.production.example
+
+# Cloudflare Worker — .dev.vars holds the local GAS_ENDPOINT;
+# .wrangler/ is local dev state
+.dev.vars
+.dev.vars.*
+.wrangler/
 
 # Google Apps Script — .clasp.json holds the live script id
 .clasp.json
@@ -25,6 +32,13 @@ google-apps-script/.clasp.json
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# playwright
+test-results/
+playwright-report/
+
+# anything a test produced — generated PDFs, DOCXs and logs (Phase 13)
+.test-output/
 
 # logs
 npm-debug.log*

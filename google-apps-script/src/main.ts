@@ -26,12 +26,29 @@
 
 import * as auth from './auth/handlers';
 import { isTokenRevoked } from './auth/session';
+import { runDailyBackup } from './backup/daily-backup';
 import { nowSeconds, shouldRenew, issueToken, verifyToken } from './auth/token';
-import { isFullyConfigured, missingProperties, requireProperty } from './config/properties';
+import { requireProperty } from './config/properties';
+import { configurationReport, healthPayload, API_VERSION } from './monitoring/health';
+import * as clients from './clients/handlers';
+import * as items from './items/handlers';
+import * as persons from './persons/handlers';
+import * as quotation from './quotation/handlers';
+import * as settings from './settings/handlers';
+import * as terms from './terms/handlers';
 import { ApiError, type Caller, type ErrorCode, type HandlerContext } from './errors';
+import { checkRequestLimits, rateLimitError } from './security/rate-limiter';
+import { parseRequestBody } from './security/sanitize';
 import * as users from './sheets/users-repository';
 
-export const API_VERSION = '0.2.0';
+/*
+ * Re-exported so callers keep importing it from the router.
+ *
+ * It LIVES in `monitoring/health.ts`, which is the module that reports it —
+ * one home for the number, rather than a constant here and a copy there that
+ * drift apart the first time somebody bumps only one.
+ */
+export { API_VERSION };
 
 /* -------------------------------------------------------------------------- */
 /* Envelope                                                                   */
@@ -99,18 +116,217 @@ export const ACTIONS: Record<string, ActionDefinition> = {
     access: 'Admin',
     handler: auth.createUser,
   },
-};
+  /*
+   * User administration (§18.4 "Manage users": Admin only).
+   *
+   * `access: 'Admin'` here is the ONLY authorization these need. The router
+   * applies it before the handler runs, so none of them re-checks the role —
+   * a handler that authorises itself is how one forgotten check becomes an
+   * escalation.
+   *
+   * `resetUserCredential` avoids the word "password" deliberately: the action
+   * name is written into the audit sheet's Action column, and FORBIDDEN_IN_AUDIT
+   * rejects /password/i so that a real one can never hide there.
+   */
+  'admin.listUsers': {
+    access: 'Admin',
+    handler: auth.listUsers,
+  },
+  'admin.resetUserCredential': {
+    access: 'Admin',
+    handler: auth.resetUserCredential,
+  },
+  'admin.setUserActive': {
+    access: 'Admin',
+    handler: auth.setUserActive,
+  },
+  'admin.setUserRole': {
+    access: 'Admin',
+    handler: auth.setUserRole,
+  },
 
-function healthPayload(): Record<string, unknown> {
-  return {
-    status: 'ok',
-    configured: isFullyConfigured(),
-    // Names only — never values (§19.7).
-    missing: missingProperties(),
-    version: API_VERSION,
-    serverTime: new Date().toISOString(),
-  };
-}
+  /*
+   * Deployment diagnostics — Admin only, and deliberately separate from
+   * `health`.
+   *
+   * `health` is public, because a deployment too broken to issue a token still
+   * has to be diagnosable remotely — so it must stay cheap. The reachability
+   * probes cost a real Drive call and a real Sheets call each, and an anonymous
+   * caller must not be able to make the deployment spend quota by asking
+   * repeatedly. So they live here, behind the strongest access level.
+   *
+   * Used by RUNBOOK.md's setup verification and by the deployment checklist.
+   */
+  'admin.diagnostics': {
+    access: 'Admin',
+    handler: () => ({
+      ...healthPayload({ includeProbes: true }),
+      configuration: configurationReport(),
+    }),
+  },
+
+  'quotation.reserveNumber': {
+    access: 'authenticated',
+    handler: quotation.reserveNumber,
+  },
+  'quotation.save': {
+    access: 'authenticated',
+    handler: quotation.save,
+  },
+  'quotation.discardDraft': {
+    access: 'authenticated',
+    handler: quotation.discardDraft,
+  },
+  'quotation.get': {
+    access: 'authenticated',
+    handler: quotation.get,
+  },
+  'quotation.list': {
+    access: 'authenticated',
+    handler: quotation.list,
+  },
+  'quotation.updateStatus': {
+    access: 'authenticated',
+    handler: quotation.updateStatus,
+  },
+  // Carries the generated PDF and DOCX as base64 in the body — the same
+  // `text/plain` POST as everything else, because a second transport would
+  // trigger a CORS preflight this Web App cannot answer (§15.2).
+  'quotation.uploadToDrive': {
+    access: 'authenticated',
+    handler: quotation.uploadToDrive,
+  },
+  // The retry behind "tracking was not updated" (PRD §37). Separate from the
+  // upload so fixing a spreadsheet row does not re-send two megabytes.
+  'quotation.recordTracking': {
+    access: 'authenticated',
+    handler: quotation.recordTracking,
+  },
+
+  /*
+   * Customer library (§40).
+   *
+   * `User` for read and write, matching `items.*` — the two are the same kind
+   * of thing: a shared library that anyone producing a quotation maintains as
+   * they work. Deactivation is Admin, because removing a customer from every
+   * future picker is a decision about company data rather than about the
+   * quotation someone happens to be writing.
+   *
+   * None of these touches a quotation. A quotation stores client VALUES, so
+   * editing a customer here cannot reach one that already exists.
+   */
+  'clients.list': {
+    access: 'authenticated',
+    handler: clients.list,
+  },
+  'clients.create': {
+    access: 'authenticated',
+    handler: clients.create,
+  },
+  'clients.update': {
+    access: 'authenticated',
+    handler: clients.update,
+  },
+  'clients.deactivate': {
+    access: 'Admin',
+    handler: clients.deactivate,
+  },
+
+  /*
+   * Company settings.
+   *
+   * `get` is `authenticated`: producing a quotation needs the VAT default, the
+   * validity days and the closing paragraph, so a User must be able to read
+   * them. `update` is Admin.
+   *
+   * These are DEFAULTS for the next quotation. Each quotation stores its own
+   * rate and its own closing paragraph and is recomputed from those, so editing
+   * a default here cannot change one that already exists.
+   */
+  'settings.get': {
+    access: 'authenticated',
+    handler: settings.get,
+  },
+  'settings.update': {
+    access: 'Admin',
+    handler: settings.update,
+  },
+
+  'items.list': {
+    access: 'authenticated',
+    handler: items.list,
+  },
+  'items.create': {
+    access: 'authenticated',
+    handler: items.create,
+  },
+  'items.update': {
+    access: 'authenticated',
+    handler: items.update,
+  },
+  'items.deactivate': {
+    access: 'authenticated',
+    handler: items.deactivate,
+  },
+
+  'terms.list': {
+    access: 'authenticated',
+    handler: terms.list,
+  },
+  'terms.create': {
+    access: 'authenticated',
+    handler: terms.create,
+  },
+  'terms.update': {
+    access: 'authenticated',
+    handler: terms.update,
+  },
+  'terms.deactivate': {
+    access: 'authenticated',
+    handler: terms.deactivate,
+  },
+  'terms.reorder': {
+    access: 'authenticated',
+    handler: terms.reorder,
+  },
+  // Admin only: it writes the company's real reference terms into the library.
+  'admin.importReferenceTerms': {
+    access: 'Admin',
+    handler: terms.importReference,
+  },
+
+  /*
+   * Authorized persons.
+   *
+   * Reading is `authenticated` — a User must be able to pick a signatory and
+   * see the mark that will print on the quotation they are producing. Every
+   * write, and the signature upload, is Admin only (§11.4).
+   */
+  'persons.list': {
+    access: 'authenticated',
+    handler: persons.list,
+  },
+  'persons.getSignature': {
+    access: 'authenticated',
+    handler: persons.getSignature,
+  },
+  'persons.create': {
+    access: 'Admin',
+    handler: persons.create,
+  },
+  'persons.update': {
+    access: 'Admin',
+    handler: persons.update,
+  },
+  'persons.deactivate': {
+    access: 'Admin',
+    handler: persons.deactivate,
+  },
+  'persons.uploadSignature': {
+    access: 'Admin',
+    handler: persons.uploadSignature,
+  },
+};
 
 /* -------------------------------------------------------------------------- */
 /* Caller resolution                                                          */
@@ -180,16 +396,20 @@ function failure(requestId: string, error: ApiError): GoogleAppsScript.Content.T
   });
 }
 
+/**
+ * The one place a request string becomes an object.
+ *
+ * Structural safety — prototype-pollution keys, nesting depth, payload size —
+ * is enforced by `parseRequestBody` for EVERY action, before any handler runs.
+ * A per-handler check is one the next handler will not have (§19.3).
+ */
 function parseRequest(raw: string | undefined): ApiRequest {
   if (raw === undefined || raw.length === 0) {
     throw new ApiError('VALIDATION_FAILED', 'Request body is empty.');
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new ApiError('VALIDATION_FAILED', 'Request body is not valid JSON.');
-  }
+
+  const parsed = parseRequestBody(raw);
+
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new ApiError('VALIDATION_FAILED', 'Request body must be a JSON object.');
   }
@@ -220,6 +440,19 @@ export function handlePost(raw: string | undefined): GoogleAppsScript.Content.Te
     if (definition === undefined) {
       // Deliberately does not echo the action back, to avoid reflecting input.
       throw new ApiError('VALIDATION_FAILED', 'Unknown action.');
+    }
+
+    /*
+     * Throttling, before authentication.
+     *
+     * Deliberate: verifying a token costs an HMAC and a sheet read, so a client
+     * in a retry loop would spend the deployment's daily quota on rejecting its
+     * own requests. The global window counts every action; the per-action
+     * window needs a token and is applied to the expensive ones (§19.8).
+     */
+    const limit = checkRequestLimits(action, asString(request.token), nowSeconds());
+    if (!limit.allowed) {
+      throw rateLimitError(limit);
     }
 
     let caller: Caller | null = null;
@@ -265,6 +498,19 @@ export function handlePost(raw: string | undefined): GoogleAppsScript.Content.Te
     return jsonOutput(body);
   } catch (thrown: unknown) {
     if (thrown instanceof ApiError) {
+      /*
+       * A typed error is an EXPECTED outcome, so it is not logged as an
+       * incident — except when it carries a `detail`, which only the Drive
+       * layer sets and which holds the reason Google gave. Without this the
+       * client got "saving to Google Drive failed" and the server kept no
+       * record of why.
+       *
+       * `detail` is never serialised: `failure()` builds the body from code,
+       * message and fields only.
+       */
+      if (thrown.detail !== undefined) {
+        console.error(`[${requestId}] ${thrown.code}: ${thrown.detail}`);
+      }
       return failure(requestId, thrown);
     }
 
@@ -302,3 +548,26 @@ export function doGet(): GoogleAppsScript.Content.TextOutput {
  */
 export { provisionFirstAdmin, runProvisioning } from './auth/provisioning';
 export { measurePasswordHashCost } from './auth/password';
+export { installDailyBackupTrigger, removeDailyBackupTrigger } from './backup/daily-backup';
+
+/**
+ * The daily backup, called by the time-driven trigger.
+ *
+ * Deliberately swallows nothing and throws nothing: `runDailyBackup` returns a
+ * typed result and this logs it. A trigger that throws emails the owner and
+ * disables itself, which is the wrong response to a Drive hiccup at 02:00.
+ * `RUNBOOK.md` §"Weekly review" says where to read this back.
+ */
+export function dailyBackup(): void {
+  const result = runDailyBackup();
+
+  if (result.outcome === 'failed') {
+    console.error(`[backup] ${result.folderName}: FAILED — ${result.message ?? 'no detail'}`);
+    return;
+  }
+
+  console.info(
+    `[backup] ${result.folderName}: ${result.outcome}` +
+      (result.pruned.length > 0 ? `, pruned ${result.pruned.join(', ')}` : ''),
+  );
+}

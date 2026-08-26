@@ -10,8 +10,9 @@
  * budget on a sheet of any size.
  */
 
-import { escapeForSheet } from '@shared/validation-rules';
+import { escapeForSheet, unescapeFromSheet } from '@shared/validation-rules';
 import { requireProperty } from '../config/properties';
+import type { PreparedCell } from './cell-escaping';
 
 export type CellValue = string | number | boolean;
 
@@ -38,7 +39,40 @@ export function getOrCreateSheet(
   const sheet = spreadsheet.insertSheet(name);
   sheet.getRange(1, 1, 1, headers.length).setValues([headers.slice()]);
   sheet.setFrozenRows(1);
+
+  if (SENSITIVE_SHEETS.indexOf(name) !== -1) hideSheet(sheet);
+
   return sheet;
+}
+
+/**
+ * Sheets that must not be visible to someone opening the spreadsheet.
+ *
+ * `Users` holds password hashes, salts and iteration counts; `AuditLog` holds
+ * who did what and when. Neither is business data anyone needs to browse, and
+ * both are a gift to someone with read access who should not have had it
+ * (§17.3, §19.9).
+ */
+export const SENSITIVE_SHEETS: readonly string[] = ['Users', 'AuditLog'];
+
+/**
+ * Hide a sheet, on a best-effort basis.
+ *
+ * Hiding is NOT access control — anyone with edit rights can unhide it — and
+ * SECURITY.md says so. The real control is who the spreadsheet is shared with,
+ * plus the protected ranges an owner applies by hand.
+ *
+ * Deliberately not done with `Protection`: `protect().removeEditors()` from a
+ * script can lock the company out of its own spreadsheet, and a security
+ * measure that risks losing the record system is not one worth taking
+ * automatically.
+ */
+function hideSheet(sheet: GoogleAppsScript.Spreadsheet.Sheet): void {
+  try {
+    sheet.hideSheet();
+  } catch {
+    // A host that will not hide a sheet must not fail a quotation save.
+  }
 }
 
 /** Every data row, excluding the header. Empty when the sheet has no data. */
@@ -77,6 +111,30 @@ export function setCell(
   sheet.getRange(rowNumber, columnNumber).setValue(safe);
 }
 
+/**
+ * Write a whole row in ONE call.
+ *
+ * Two reasons this exists rather than a loop of `setCell`:
+ *
+ * 1. **Atomicity.** A partially written row — a quotation number with no total,
+ *    or a Drive link pointing at a folder whose row says nothing else — is
+ *    worse than no row. One `setValues` cannot half-succeed.
+ * 2. **Cost.** Apps Script charges a host round trip per call; seventeen of
+ *    them per save is how an execution budget disappears.
+ *
+ * It takes `PreparedCell` and nothing else, so every value has provably been
+ * through `cell-escaping`. That is what stops a client name reaching a cell as
+ * a live formula (§19.5) — the compiler enforces it, not a convention.
+ */
+export function writeRow(
+  sheet: GoogleAppsScript.Spreadsheet.Sheet,
+  rowNumber: number,
+  cells: readonly PreparedCell[],
+): void {
+  if (cells.length === 0) return;
+  sheet.getRange(rowNumber, 1, 1, cells.length).setValues([cells.slice()]);
+}
+
 export interface FoundRow {
   /** 1-based sheet row number, including the header row. */
   rowNumber: number;
@@ -100,10 +158,17 @@ export function findRow(
   return null;
 }
 
-/** Coerce a sheet cell to a trimmed string. Sheets returns Date and number too. */
+/**
+ * Coerce a sheet cell to a trimmed string. Sheets returns Date and number too.
+ *
+ * Strings are un-escaped here, the mirror of the escaping `appendRow` and
+ * `setCell` apply. Reading is the one boundary every stored value crosses, so
+ * doing it anywhere else would mean some caller eventually printing the
+ * apostrophe onto a client's quotation.
+ */
 export function asText(value: unknown): string {
   if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'string') return unescapeFromSheet(value.trim());
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (value instanceof Date) return value.toISOString();
   // Anything else is not a value this system writes; treat it as empty rather

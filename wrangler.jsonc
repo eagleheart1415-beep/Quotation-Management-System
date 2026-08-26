@@ -1,0 +1,54 @@
+{
+  // ---------------------------------------------------------------------------
+  // Cloudflare Workers — the SPA, plus one same-origin API route.
+  // ---------------------------------------------------------------------------
+  // `dist/` is served as static assets. The Worker in `worker/index.ts` exists
+  // for exactly one thing: forwarding `/api/gas` to the Apps Script Web App
+  // server-side.
+  //
+  // The browser used to POST to Apps Script directly. That is a cross-origin
+  // request which then has to survive a 302 to a SECOND origin
+  // (script.googleusercontent.com), satisfying CORS at every hop — and it fails
+  // in the browser as an opaque network error the page can only report as
+  // "could not reach the server". Server to server the same redirect is
+  // unremarkable, so it is followed here instead. See worker/index.ts.
+  // ---------------------------------------------------------------------------
+
+  "name": "quotation-management-system",
+  "compatibility_date": "2026-08-26",
+
+  "main": "worker/index.ts",
+
+  "assets": {
+    // Exactly what `npm run build` emits — vite.config.ts `build.outDir`.
+    "directory": "./dist",
+
+    // Lets the Worker hand any non-API request back to the asset server.
+    "binding": "ASSETS",
+
+    // React Router owns the URL space: an unmatched path is index.html with a
+    // 200, so the browser KEEPS the path and the router can read it. A redirect
+    // would send every deep link to `/`. A real file always wins, so a hashed
+    // asset is never shadowed.
+    "not_found_handling": "single-page-application",
+
+    /*
+     * Run the Worker BEFORE the asset server for the API route only.
+     *
+     * Without this, `/api/gas` matches no asset and `not_found_handling` would
+     * answer it with index.html — the SPA's own HTML, returned to a fetch that
+     * expected JSON. The proxy would look deployed and never run.
+     *
+     * Deliberately scoped to the one path. Everything else is served straight
+     * from the asset server, which is faster and cheaper than routing static
+     * files through a script.
+     */
+    "run_worker_first": ["/api/*"]
+  },
+
+  "observability": {
+    // Request logs, so a failing proxy call can be read in the dashboard rather
+    // than inferred from the browser.
+    "enabled": true
+  }
+}

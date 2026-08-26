@@ -19,12 +19,31 @@ export const ACTION_NAMES = [
   'auth.me',
   'admin.createUser',
 
+  // User administration (§18.4). All Admin-only, enforced server-side by the
+  // ACTIONS table — the route guard and the hidden nav item are UX only.
+  'admin.listUsers',
+  'admin.resetUserCredential',
+  'admin.setUserActive',
+  'admin.setUserRole',
+
+  // Phase 14 — Admin-only deployment diagnostics: configuration completeness
+  // plus Drive and Sheets reachability. Names and booleans only.
+  'admin.diagnostics',
+
   // Phase 03
   'quotation.reserveNumber',
   'quotation.save',
+  'quotation.discardDraft',
   'quotation.get',
   'quotation.list',
   'quotation.updateStatus',
+
+  // Phase 10 — carries the generated PDF and DOCX as base64 in the body.
+  'quotation.uploadToDrive',
+
+  // Phase 11 — writes the tracking row when the Drive save succeeded but the
+  // register write did not. Sends only the draft id; no documents.
+  'quotation.recordTracking',
 
   // Phase 04
   'items.list',
@@ -37,6 +56,7 @@ export const ACTION_NAMES = [
   'terms.create',
   'terms.update',
   'terms.deactivate',
+  'terms.reorder',
   'admin.importReferenceTerms',
 
   // Phase 06
@@ -45,12 +65,17 @@ export const ACTION_NAMES = [
   'persons.update',
   'persons.deactivate',
   'persons.uploadSignature',
+  // Authenticated, and the ONLY route out of Drive for a signature image.
+  // There is no public URL for one anywhere in the system.
   'persons.getSignature',
 
   // Clients library
   'clients.list',
   'clients.create',
   'clients.update',
+  // Soft deactivation — Admin only, server-side. Never a delete: a customer row
+  // is the record of who the company quoted.
+  'clients.deactivate',
 
   // Settings
   'settings.get',
