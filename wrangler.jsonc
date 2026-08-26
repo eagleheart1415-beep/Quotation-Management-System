@@ -1,0 +1,43 @@
+{
+  // ---------------------------------------------------------------------------
+  // Cloudflare Workers — static assets only. There is NO Worker script.
+  // ---------------------------------------------------------------------------
+  // This repository builds a React + Vite single-page application to `dist/`.
+  // Every request is answered from that directory; nothing runs server-side on
+  // Cloudflare.
+  //
+  // The backend is a Google Apps Script Web App the browser calls directly
+  // (see google-apps-script/README.md), so there is no origin to proxy, no API
+  // route to host and therefore no `main` entry point here. Adding one would be
+  // a Worker with nothing to do, and a second place for the app to break.
+  //
+  // The absence of this file is what failed the deploy: with no configuration,
+  // Wrangler is told neither where the assets are nor what to run, and stops
+  // with "Missing entry-point to Worker script or to assets directory".
+  // ---------------------------------------------------------------------------
+
+  "name": "quotation-management-system",
+
+  // Assets-only Workers take no runtime behaviour from this, but Wrangler wants
+  // a pinned date rather than an implicit "whatever is current at deploy time".
+  "compatibility_date": "2026-08-26",
+
+  "assets": {
+    // Exactly what `npm run build` emits — vite.config.ts `build.outDir`.
+    "directory": "./dist",
+
+    // ---------------------------------------------------------------------
+    // SPA FALLBACK
+    // ---------------------------------------------------------------------
+    // React Router owns the URL space. Without this, a reload on
+    // `/quotations/new` — or any link somebody pastes to a colleague — is a
+    // 404, because no such file exists in `dist/`.
+    //
+    // This serves `index.html` with a 200 for a path that matches no asset, so
+    // the browser KEEPS the requested path and the router can read it. A
+    // redirect would send every deep link to `/`.
+    //
+    // A real file always wins, so this can never shadow a hashed asset.
+    "not_found_handling": "single-page-application"
+  }
+}
