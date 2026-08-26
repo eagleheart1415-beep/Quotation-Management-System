@@ -25,6 +25,7 @@
     "gas:build": "node google-apps-script/esbuild.config.mjs",
     "gas:push": "npm run gas:build && clasp push",
     "verify:build": "node scripts/verify-build.ts",
+    "deploy": "wrangler deploy",
     "secrets:generate": "node scripts/generate-secrets.ts",
     "deploy:check": "npm run build && npm run verify:build"
   },

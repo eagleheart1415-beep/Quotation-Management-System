@@ -345,20 +345,31 @@ export function checkProductionEnvironment(
    * is direct mode, which is legitimate for a non-proxied environment but must
    * still point at a real `/exec` deployment.
    */
-  if (endpoints.size === 0) {
-    const proxied = artefacts.some(
-      (file) => file.text !== null && file.text.includes(SAME_ORIGIN_API_PATH),
-    );
+  /*
+   * The assertion that matters: a production bundle must CALL the proxy.
+   *
+   * Deliberately not "must contain no Apps Script URL". `env.ts` forces
+   * production onto the same-origin path, but Vite still inlines the raw
+   * `VITE_GAS_ENDPOINT` literal wherever it is referenced — so a stale host
+   * variable leaves the string in the bundle as DEAD DATA that nothing calls.
+   * Failing on its presence would block correct builds for a string with no
+   * reader, which is how a check earns a reputation for crying wolf.
+   *
+   * What cannot be allowed is the proxy path being absent: that means the app
+   * is calling something else, and the cross-origin POST is back.
+   */
+  const proxied = artefacts.some(
+    (file) => file.text !== null && file.text.includes(SAME_ORIGIN_API_PATH),
+  );
 
-    if (!proxied) {
-      failures.push({
-        check: 'production endpoint',
-        detail: `VITE_APP_ENV is production but the bundle carries neither an Apps Script endpoint nor the same-origin proxy path (${SAME_ORIGIN_API_PATH}). Set VITE_GAS_ENDPOINT, or leave it unset to use the Worker proxy.`,
-      });
-    }
-
-    return failures;
+  if (!proxied) {
+    failures.push({
+      check: 'production endpoint',
+      detail: `a production bundle must call the same-origin proxy path ${SAME_ORIGIN_API_PATH}, and this one does not. The browser would POST to Apps Script cross-origin, which is the failure the Worker exists to prevent.`,
+    });
   }
+
+  if (endpoints.size === 0) return failures;
 
   if (endpoints.size > 1) {
     failures.push({

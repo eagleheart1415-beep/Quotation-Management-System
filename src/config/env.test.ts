@@ -148,3 +148,40 @@ describe('the same-origin API path', () => {
     expect(SAME_ORIGIN_API_PATH).toBe('/api/gas');
   });
 });
+
+describe('production always uses the same-origin proxy', () => {
+  it('IGNORES a direct Apps Script endpoint in a production build', () => {
+    vi.stubEnv('VITE_APP_ENV', 'production');
+    vi.stubEnv(
+      'VITE_GAS_ENDPOINT',
+      'https://script.google.com/macros/s/AKfycbTESTONLYdeployment/exec',
+    );
+    resetEnvCache();
+
+    /*
+     * A stale host variable must not be able to route the application around
+     * its own Worker. From a browser that endpoint is a cross-origin POST
+     * answered with a 302 to a second origin, and it fails as an opaque network
+     * error — so honouring it would ship the bug the proxy exists to fix.
+     */
+    expect(getEnv().gasEndpoint).toBe(SAME_ORIGIN_API_PATH);
+  });
+
+  it('still honours a direct endpoint in development', () => {
+    const direct = 'https://script.google.com/macros/s/AKfycbTESTONLYdeployment/exec';
+    vi.stubEnv('VITE_APP_ENV', 'development');
+    vi.stubEnv('VITE_GAS_ENDPOINT', direct);
+    resetEnvCache();
+
+    // `npm run dev` against a real deployment is how the backend is exercised
+    // without a Worker in front of it. There is no proxy to route through.
+    expect(getEnv().gasEndpoint).toBe(direct);
+  });
+
+  it('defaults to the proxy path when nothing is configured', () => {
+    vi.stubEnv('VITE_GAS_ENDPOINT', '');
+    resetEnvCache();
+
+    expect(getEnv().gasEndpoint).toBe(SAME_ORIGIN_API_PATH);
+  });
+});

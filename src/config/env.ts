@@ -103,8 +103,23 @@ function readEnv(): AppEnv {
 
   const configuredVat = raw['VITE_COMPANY_VAT_NUMBER'];
 
+  const configuredEndpoint = raw['VITE_GAS_ENDPOINT'];
+
   const parsed = envSchema.safeParse({
-    VITE_GAS_ENDPOINT: raw['VITE_GAS_ENDPOINT'],
+    /*
+     * Empty means "use the default", not "invalid".
+     *
+     * Zod's `.default()` only fires for `undefined`, and a hosting dashboard
+     * hands over an EMPTY STRING for a variable that exists with no value —
+     * which is precisely the documented production setting, since production
+     * goes through the same-origin proxy. Left unnormalised, the recommended
+     * configuration throws at load and the login screen reports a generic
+     * "something went wrong".
+     */
+    VITE_GAS_ENDPOINT:
+      typeof configuredEndpoint === 'string' && configuredEndpoint.trim().length > 0
+        ? configuredEndpoint
+        : undefined,
     VITE_APP_ENV: raw['VITE_APP_ENV'],
     // An unset variable arrives as `undefined` or as the empty string depending
     // on how the build was invoked; both mean "use the default".
@@ -125,10 +140,35 @@ function readEnv(): AppEnv {
     );
   }
 
+  const isProduction = parsed.data.VITE_APP_ENV === 'production';
+  const configured = parsed.data.VITE_GAS_ENDPOINT;
+
+  /*
+   * A PRODUCTION build always goes through the same-origin proxy.
+   *
+   * A direct `https://script.google.com/.../exec` value is deliberately ignored
+   * here rather than honoured. From a browser that endpoint is a cross-origin
+   * POST answered with a 302 to a SECOND origin, and it fails as an opaque
+   * network error the page can only report as "could not reach the server" —
+   * so honouring it would mean shipping the exact bug the Worker exists to fix.
+   *
+   * It matters that this is decided in CODE and not by configuration. The value
+   * is set in a hosting dashboard, inlined by Vite, and then lives only inside a
+   * minified chunk on a CDN. A stale entry there was previously enough to route
+   * the whole application around the proxy with nothing to show for it, and no
+   * way to see that it had happened.
+   *
+   * Development is left alone: `npm run dev` against a real Apps Script
+   * deployment is how the backend gets exercised without a Worker in front of
+   * it, and there is no proxy to route through.
+   */
+  const gasEndpoint =
+    isProduction && !isSameOriginPath(configured) ? SAME_ORIGIN_API_PATH : configured;
+
   return {
-    gasEndpoint: parsed.data.VITE_GAS_ENDPOINT,
+    gasEndpoint,
     appEnv: parsed.data.VITE_APP_ENV,
-    isProduction: parsed.data.VITE_APP_ENV === 'production',
+    isProduction,
     companyVatNumber: parsed.data.VITE_COMPANY_VAT_NUMBER,
   };
 }

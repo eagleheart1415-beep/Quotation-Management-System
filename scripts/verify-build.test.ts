@@ -449,31 +449,52 @@ describe('the production endpoint', () => {
     ).toEqual([]);
   });
 
-  it('refuses a production build with no endpoint at all', () => {
+  it('refuses a production build that does not call the same-origin proxy', () => {
     const failures = checkProductionEnvironment([artefact('no endpoint')], {
       VITE_APP_ENV: 'production',
     });
 
+    // Nothing to call means the app reaches Apps Script cross-origin, or not at
+    // all. Either way it is the failure the Worker exists to prevent.
     expect(failures).toHaveLength(1);
-    expect(failures[0]?.detail).toMatch(/VITE_GAS_ENDPOINT/);
+    expect(failures[0]?.detail).toMatch(/api\/gas/);
   });
 
-  it('accepts a single HTTPS /exec endpoint', () => {
+  it('accepts a production build that calls the proxy path', () => {
     expect(
-      checkProductionEnvironment([artefact(PROD_ENDPOINT)], { VITE_APP_ENV: 'production' }),
+      checkProductionEnvironment([artefact(SAME_ORIGIN_API_PATH)], {
+        VITE_APP_ENV: 'production',
+      }),
+    ).toEqual([]);
+  });
+
+  it('accepts the proxy path even when a stale endpoint string is still inlined', () => {
+    /*
+     * `env.ts` forces production onto the proxy, but Vite still inlines the raw
+     * VITE_GAS_ENDPOINT literal wherever it is referenced — so a stale host
+     * variable leaves the URL in the bundle as DEAD DATA that nothing calls.
+     * Failing on its presence would block correct builds for a string with no
+     * reader.
+     */
+    expect(
+      checkProductionEnvironment([artefact(`${SAME_ORIGIN_API_PATH} ${PROD_ENDPOINT}`)], {
+        VITE_APP_ENV: 'production',
+      }),
     ).toEqual([]);
   });
 
   it('refuses a /dev URL, which needs a sign-in the SPA cannot complete', () => {
     const dev = 'https://script.google.com/macros/s/AKfycbxTESTONLYdeployment000000/dev';
-    const failures = checkProductionEnvironment([artefact(dev)], { VITE_APP_ENV: 'production' });
+    const failures = checkProductionEnvironment([artefact(`${SAME_ORIGIN_API_PATH} ${dev}`)], {
+      VITE_APP_ENV: 'production',
+    });
 
     expect(failures.some((failure) => /\/exec/.test(failure.detail))).toBe(true);
   });
 
   it('refuses two different endpoints in one bundle', () => {
     const second = 'https://script.google.com/macros/s/AKfycbxTESTONLYdifferent00000/exec';
-    const failures = checkProductionEnvironment([artefact(`${PROD_ENDPOINT} ${second}`)], {
+    const failures = checkProductionEnvironment([artefact(`${SAME_ORIGIN_API_PATH} ${PROD_ENDPOINT} ${second}`)], {
       VITE_APP_ENV: 'production',
     });
 
@@ -491,7 +512,9 @@ describe('the production endpoint', () => {
     const looksLikeDev = 'https://script.google.com/macros/s/AKfycbxTESTONLYdevdeploy000000/exec';
 
     expect(
-      checkProductionEnvironment([artefact(looksLikeDev)], { VITE_APP_ENV: 'production' }),
+      checkProductionEnvironment([artefact(`${SAME_ORIGIN_API_PATH} ${looksLikeDev}`)], {
+        VITE_APP_ENV: 'production',
+      }),
     ).toEqual([]);
   });
 });
