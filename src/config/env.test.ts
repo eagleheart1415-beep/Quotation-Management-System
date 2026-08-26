@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getEnv, resetEnvCache } from './env';
+import { getEnv, resetEnvCache, SAME_ORIGIN_API_PATH } from './env';
 import { isValidSaudiVatNumber } from '@shared/validation-rules';
 import { emptyTokenContext, resolveTermTokens } from '@shared/term-tokens';
 
@@ -138,5 +138,13 @@ describe('{{company.vatNumber}} resolution', () => {
     });
 
     expect(result.emptyTokens).toEqual([]);
+  });
+});
+
+describe('the same-origin API path', () => {
+  it('is the literal the Worker and the build verifier are pinned to', () => {
+    // Peers: worker/proxy.test.ts, scripts/verify-build.test.ts. See the note
+    // there — the constant is repeated across three runtimes on purpose.
+    expect(SAME_ORIGIN_API_PATH).toBe('/api/gas');
   });
 });

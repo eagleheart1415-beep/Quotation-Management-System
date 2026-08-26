@@ -64,6 +64,7 @@ export default mergeConfig(
         'google-apps-script/**/*.test.ts',
         'scripts/**/*.test.ts',
         'test/**/*.test.ts',
+        'worker/**/*.test.ts',
       ],
 
       /*

@@ -13,7 +13,7 @@
     "assets": "node scripts/prepare-assets.ts",
     "fonts": "node scripts/prepare-fonts.ts",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p google-apps-script/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p google-apps-script/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json && tsc --noEmit -p worker/tsconfig.json",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,css,json,md}\"",

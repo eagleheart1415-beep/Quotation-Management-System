@@ -17,6 +17,12 @@ src/assets/generated/*
 !.env.example
 !.env.production.example
 
+# Cloudflare Worker — .dev.vars holds the local GAS_ENDPOINT;
+# .wrangler/ is local dev state
+.dev.vars
+.dev.vars.*
+.wrangler/
+
 # Google Apps Script — .clasp.json holds the live script id
 .clasp.json
 google-apps-script/.clasp.json

@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { testOutputDir } from '../test/helpers/temp-output';
-import {
+import { SAME_ORIGIN_API_PATH,
   checkAppEnv,
   checkArtefacts,
   checkLazyLoading,
@@ -493,5 +493,12 @@ describe('the production endpoint', () => {
     expect(
       checkProductionEnvironment([artefact(looksLikeDev)], { VITE_APP_ENV: 'production' }),
     ).toEqual([]);
+  });
+});
+
+describe('the same-origin API path', () => {
+  it('is the literal the Worker and the frontend are pinned to', () => {
+    // Peers: worker/proxy.test.ts, src/config/env.test.ts.
+    expect(SAME_ORIGIN_API_PATH).toBe('/api/gas');
   });
 });

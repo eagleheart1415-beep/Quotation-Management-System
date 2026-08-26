@@ -71,6 +71,15 @@ const DEVELOPMENT_MARKERS = ['TEST_ONLY', 'vite/modulepreload-polyfill.js?t='];
  */
 const ENDPOINT_PATTERN = /https?:\/\/[^"'`\s]*\/macros\/s\/[^"'`\s]*/g;
 
+/**
+ * The same-origin route the Worker proxies to Apps Script.
+ *
+ * Duplicated from `src/config/env.ts` rather than imported: this script runs in
+ * Node against a built artefact and must not pull the browser project's module
+ * graph in. `verify-build.test.ts` asserts the two stay equal.
+ */
+export const SAME_ORIGIN_API_PATH = '/api/gas';
+
 export function endpointFailures(fileName: string, text: string): Failure[] {
   const failures: Failure[] = [];
 
@@ -324,12 +333,30 @@ export function checkProductionEnvironment(
     for (const endpoint of file.text.match(ENDPOINT_PATTERN) ?? []) endpoints.add(endpoint);
   }
 
+  /*
+   * No Apps Script URL in the bundle is the EXPECTED shape now.
+   *
+   * The browser calls the same-origin `/api/gas`, and the Cloudflare Worker
+   * holds the real endpoint as a runtime variable — so a correct production
+   * build carries the path and not the URL. Demanding a `script.google.com`
+   * string here would fail every proxied build, which is all of them.
+   *
+   * A bundle that DOES carry a direct endpoint still gets checked below: that
+   * is direct mode, which is legitimate for a non-proxied environment but must
+   * still point at a real `/exec` deployment.
+   */
   if (endpoints.size === 0) {
-    failures.push({
-      check: 'production endpoint',
-      detail:
-        'VITE_APP_ENV is production but the bundle carries no Apps Script endpoint. Set VITE_GAS_ENDPOINT in the host environment before building.',
-    });
+    const proxied = artefacts.some(
+      (file) => file.text !== null && file.text.includes(SAME_ORIGIN_API_PATH),
+    );
+
+    if (!proxied) {
+      failures.push({
+        check: 'production endpoint',
+        detail: `VITE_APP_ENV is production but the bundle carries neither an Apps Script endpoint nor the same-origin proxy path (${SAME_ORIGIN_API_PATH}). Set VITE_GAS_ENDPOINT, or leave it unset to use the Worker proxy.`,
+      });
+    }
+
     return failures;
   }
 

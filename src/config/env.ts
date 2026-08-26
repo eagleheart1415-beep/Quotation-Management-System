@@ -26,38 +26,56 @@ import { isValidSaudiVatNumber } from '@shared/validation-rules';
  */
 const DEFAULT_COMPANY_VAT_NUMBER = '313098686600003';
 
+/**
+ * The same-origin route the Cloudflare Worker proxies to Apps Script.
+ *
+ * This is the DEFAULT, and in a hosted deployment it should stay the default:
+ * the browser calls its own origin, the Worker follows the Apps Script redirect
+ * server-side, and CORS never enters into it. See `worker/index.ts`.
+ *
+ * Kept in step with `API_PATH` there — `env.test.ts` asserts the two agree.
+ */
+export const SAME_ORIGIN_API_PATH = '/api/gas';
+
+/** A path, not a URL: same origin as the page, so no CORS and no redirect hop. */
+function isSameOriginPath(value: string): boolean {
+  return value.startsWith('/') && !value.startsWith('//');
+}
+
 const envSchema = z.object({
   /*
-   * The endpoint is validated harder than it looks like it needs to be, because
-   * the failure it guards against is silent.
+   * Either a same-origin path (the default, and what a deployment should use)
+   * or a full Apps Script `/exec` URL for calling the backend directly.
    *
-   * `new URL()` strips ordinary trailing whitespace, so a stray space or
-   * newline is harmless. A ZERO WIDTH SPACE (U+200B) or NON-BREAKING SPACE
-   * (U+00A0) is not: it survives into the path as `/exec%E2%80%8B`, which
-   * Google answers with a 404 carrying no CORS headers. The browser then
-   * reports a network failure and the UI says "Could not reach the server" —
-   * about a URL that is character-for-character correct to the eye.
+   * Direct mode is retained because it is how the Apps Script deployment gets
+   * exercised without a Worker in front of it — `npm run dev` against a real
+   * backend, and any environment where the proxy is not deployed. It is not the
+   * production path: a browser POST to `/exec` is a cross-origin request that
+   * must then survive a 302 to script.googleusercontent.com, and that is the
+   * thing that fails.
    *
-   * Both characters are routinely introduced by copying a URL out of a rendered
-   * page or a chat message and pasting it into a hosting dashboard, which is
-   * exactly how this value is configured.
-   *
-   * So: trim first, then refuse anything outside printable ASCII, then require
-   * the path to end in `/exec`. A misconfigured deployment now fails at load
-   * with a message naming the cause, instead of at login with a mystery.
+   * The character check stays for both. `new URL()` strips ordinary trailing
+   * whitespace, so a stray space or newline is harmless — but a ZERO WIDTH
+   * SPACE (U+200B) or NON-BREAKING SPACE (U+00A0) survives into the path as
+   * `%E2%80%8B` and earns a 404 carrying no CORS headers, about a URL that is
+   * character-for-character correct to the eye. Both are routinely picked up
+   * copying a URL out of a rendered page and pasting it into a dashboard.
    */
   VITE_GAS_ENDPOINT: z
     .string()
     .trim()
-    .url('VITE_GAS_ENDPOINT must be a full https URL')
-    .refine((value) => value.startsWith('https://'), 'VITE_GAS_ENDPOINT must use HTTPS')
+    .default(SAME_ORIGIN_API_PATH)
     .refine(
       (value) => !/[^\x21-\x7e]/.test(value),
       'VITE_GAS_ENDPOINT contains an invisible or non-ASCII character (often a zero-width or non-breaking space picked up when copying the URL). Delete the value and paste it again.',
     )
     .refine(
-      (value) => value.endsWith('/exec'),
-      'VITE_GAS_ENDPOINT must end in /exec. A /dev URL is the always-latest test URL and requires a Google sign-in the SPA cannot complete.',
+      (value) => isSameOriginPath(value) || value.startsWith('https://'),
+      'VITE_GAS_ENDPOINT must be a same-origin path such as /api/gas, or a full https URL',
+    )
+    .refine(
+      (value) => isSameOriginPath(value) || value.endsWith('/exec'),
+      'A direct VITE_GAS_ENDPOINT must end in /exec. A /dev URL is the always-latest test URL and requires a Google sign-in the SPA cannot complete.',
     ),
   VITE_APP_ENV: z.enum(['development', 'production']).default('development'),
   VITE_COMPANY_VAT_NUMBER: z
