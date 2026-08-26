@@ -9,6 +9,7 @@
     "dev": "vite",
     "prebuild": "node scripts/prepare-assets.ts",
     "build": "tsc --noEmit && vite build",
+    "postbuild": "node scripts/verify-build.ts",
     "assets": "node scripts/prepare-assets.ts",
     "fonts": "node scripts/prepare-fonts.ts",
     "preview": "vite preview",

@@ -397,6 +397,68 @@ export function checkAppEnv(
     : [];
 }
 
+/**
+ * Every distinct Apps Script endpoint baked into the artefact.
+ *
+ * Exported so `main` can PRINT it. The endpoint is not a secret — the security
+ * boundary is the session token plus the per-action check (DEPLOYMENT.md §2.3)
+ * — and printing it is the only way an operator can see what a hosted build
+ * actually baked in. Reading it back out of a minified bundle on a CDN is the
+ * step nobody manages to do at the moment they need it.
+ */
+export function bakedEndpoints(artefacts: readonly Artefact[]): string[] {
+  const endpoints = new Set<string>();
+  for (const file of artefacts) {
+    if (file.text === null) continue;
+    for (const endpoint of file.text.match(ENDPOINT_PATTERN) ?? []) endpoints.add(endpoint);
+  }
+  return [...endpoints];
+}
+
+/**
+ * The endpoint is a URL a human pasted into a dashboard. Check it byte by byte.
+ *
+ * Unlike `checkProductionEnvironment`, this runs for EVERY build, not only a
+ * production one: a development build carrying a corrupted endpoint fails in
+ * exactly the same silent way, and the developer hitting it is the person best
+ * placed to fix it.
+ *
+ * An endpoint that is ABSENT is not this function's business — that is the
+ * production check's job, and a local build with no endpoint configured is
+ * legitimate.
+ *
+ * The character check is the one that matters. A zero-width space (U+200B) or
+ * non-breaking space (U+00A0) survives `new URL()`, rides into the request path
+ * as `%E2%80%8B`, and earns a 404 with no CORS headers — indistinguishable, in
+ * the browser, from the backend being down.
+ */
+export function endpointIntegrityFailures(artefacts: readonly Artefact[]): Failure[] {
+  const failures: Failure[] = [];
+
+  for (const endpoint of bakedEndpoints(artefacts)) {
+    const offender = /[^\x21-\x7e]/.exec(endpoint);
+
+    if (offender !== null) {
+      const codePoint = offender[0].codePointAt(0) ?? 0;
+      failures.push({
+        check: 'endpoint integrity',
+        // Names the character by code point, because the whole problem is that
+        // it cannot be seen.
+        detail: `the baked endpoint contains U+${codePoint.toString(16).toUpperCase().padStart(4, '0')} at index ${String(offender.index)} — an invisible or non-ASCII character. Delete VITE_GAS_ENDPOINT in the host and paste the URL again.`,
+      });
+    }
+
+    if (!endpoint.endsWith('/exec')) {
+      failures.push({
+        check: 'endpoint integrity',
+        detail: `the baked endpoint does not end in /exec: ${endpoint}`,
+      });
+    }
+  }
+
+  return failures;
+}
+
 export function verifyBuild(
   directory: string,
   env: Record<string, string | undefined> = process.env,
@@ -410,6 +472,7 @@ export function verifyBuild(
       ...checkLazyLoading(report),
       ...checkAppEnv(artefacts, env),
       ...checkProductionEnvironment(artefacts, env),
+      ...endpointIntegrityFailures(artefacts),
     ],
     report,
   };
@@ -431,6 +494,27 @@ function main(): void {
   console.log(`  entry bundle   ${kilobytes(report.entryBytes)}`);
   for (const chunk of report.lazyChunks) {
     console.log(`  lazy           ${kilobytes(chunk.bytes)}  ${chunk.name}`);
+  }
+
+  /*
+   * The endpoint, printed, with its length.
+   *
+   * Not a secret (DEPLOYMENT.md §2.3), and the one fact an operator cannot
+   * otherwise obtain: on a hosted build the value comes from the host's
+   * environment, is inlined by Vite, and then exists only inside a minified
+   * chunk on a CDN. Printing it here puts it in the build log, where comparing
+   * it against Manage deployments takes seconds instead of an afternoon.
+   *
+   * The length is printed because that is what catches a truncated paste — two
+   * ids can look alike for the first twenty characters and differ in the last.
+   */
+  const endpoints = bakedEndpoints(walk(directory));
+  if (endpoints.length === 0) {
+    console.log('  endpoint       (none baked in)');
+  } else {
+    for (const endpoint of endpoints) {
+      console.log(`  endpoint       ${endpoint}  [${String(endpoint.length)} chars]`);
+    }
   }
 
   if (failures.length === 0) {

@@ -27,10 +27,38 @@ import { isValidSaudiVatNumber } from '@shared/validation-rules';
 const DEFAULT_COMPANY_VAT_NUMBER = '313098686600003';
 
 const envSchema = z.object({
+  /*
+   * The endpoint is validated harder than it looks like it needs to be, because
+   * the failure it guards against is silent.
+   *
+   * `new URL()` strips ordinary trailing whitespace, so a stray space or
+   * newline is harmless. A ZERO WIDTH SPACE (U+200B) or NON-BREAKING SPACE
+   * (U+00A0) is not: it survives into the path as `/exec%E2%80%8B`, which
+   * Google answers with a 404 carrying no CORS headers. The browser then
+   * reports a network failure and the UI says "Could not reach the server" —
+   * about a URL that is character-for-character correct to the eye.
+   *
+   * Both characters are routinely introduced by copying a URL out of a rendered
+   * page or a chat message and pasting it into a hosting dashboard, which is
+   * exactly how this value is configured.
+   *
+   * So: trim first, then refuse anything outside printable ASCII, then require
+   * the path to end in `/exec`. A misconfigured deployment now fails at load
+   * with a message naming the cause, instead of at login with a mystery.
+   */
   VITE_GAS_ENDPOINT: z
     .string()
+    .trim()
     .url('VITE_GAS_ENDPOINT must be a full https URL')
-    .refine((value) => value.startsWith('https://'), 'VITE_GAS_ENDPOINT must use HTTPS'),
+    .refine((value) => value.startsWith('https://'), 'VITE_GAS_ENDPOINT must use HTTPS')
+    .refine(
+      (value) => !/[^\x21-\x7e]/.test(value),
+      'VITE_GAS_ENDPOINT contains an invisible or non-ASCII character (often a zero-width or non-breaking space picked up when copying the URL). Delete the value and paste it again.',
+    )
+    .refine(
+      (value) => value.endsWith('/exec'),
+      'VITE_GAS_ENDPOINT must end in /exec. A /dev URL is the always-latest test URL and requires a Google sign-in the SPA cannot complete.',
+    ),
   VITE_APP_ENV: z.enum(['development', 'production']).default('development'),
   VITE_COMPANY_VAT_NUMBER: z
     .string()
